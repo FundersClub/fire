@@ -3,15 +3,111 @@ name: CI
 on:
   pull_request:
   push:
+    branches:
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   lockfile:
     name: Requirements lockfile
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.10"
+          python-version: "3.12"
       - run: ./src/scripts/deps.sh check
+
+  test:
+    name: Django tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: firebot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python \
+            -c src/requirements.lock.txt \
+            -r src/requirements.lock.txt \
+            -r py-requirements/dev.txt
+      - name: Configure test settings
+        run: |
+          cat <<'EOF' > src/firebot/settings/local_settings.py
+          GITHUB_TOKEN = 'xxx'
+          DATABASES = {
+              'default': {
+                  'ENGINE': 'django.db.backends.postgresql',
+                  'NAME': 'firebot',
+                  'USER': 'postgres',
+                  'PASSWORD': 'password',
+                  'HOST': '127.0.0.1',
+                  'PORT': '5432',
+              },
+          }
+          EOF
+      - name: Run tests
+        run: .venv/bin/python manage.py test
+
+  deploy:
+    name: Deploy to Heroku
+    needs: [lockfile, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-fc-firebot
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Push master to fc-firebot
+        env:
+          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${HEROKU_API_KEY}" ]]; then
+            echo "Error: HEROKU_API_KEY repository secret is not configured." >&2
+            exit 1
+          fi
+          netrc_path="${HOME}/.netrc"
+          trap 'rm -f "${netrc_path}"' EXIT
+          umask 077
+          cat <<EOF > "${netrc_path}"
+          machine git.heroku.com
+            login heroku
+            password ${HEROKU_API_KEY}
+          EOF
+          git push https://git.heroku.com/fc-firebot.git HEAD:refs/heads/master
+      - name: Verify dynos are up
+        env:
+          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
+        run: |
+          python3 bin/check_heroku_dynos.py \
+            --app fc-firebot \
+            --expected-commit "${GITHUB_SHA}" \
+            --timeout 180 \
+            --interval 5
