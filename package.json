@@ -48,7 +48,7 @@
   },
   "devDependencies": {
     "jasmine-core": "2.4.1",
-    "karma": "1.2.0",
+    "karma": "6.4.4",
     "karma-jasmine": "1.0.2",
     "karma-chrome-launcher": "2.2.0",
     "karma-sourcemap-loader": "0.3.7",
