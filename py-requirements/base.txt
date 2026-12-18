@@ -2,7 +2,7 @@
 # (regenerate with src/scripts/deps.sh lock).
 
 # Django stuff
-Django>=5.2,<5.3
+Django>=5.2.20,<5.3
 dj-database-url>=2.3
 django-extensions>=4.1
 django-storages[s3]>=1.14
