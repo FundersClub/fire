@@ -119,7 +119,7 @@ six==1.17.0
     # via python-dateutil
 soupsieve==3.0.3
     # via beautifulsoup4
-sqlparse==0.6.0
+sqlparse==0.6.1
     # via django
 typing-extensions==4.16.0
     # via
